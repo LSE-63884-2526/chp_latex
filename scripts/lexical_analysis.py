@@ -23,7 +23,8 @@ import re
 # ============================================================
 # AYARLAR  (PPMI dosyasıyla tutarlı)
 # ============================================================
-CORPUS_PATH = "/Users/erenisikavci/Desktop/Thesis/Data/corpus_main_processed.csv"
+CORPUS_PATH = r"C:\Users\user\Desktop\chp_report\chp_report\data\corpus_main_processed.csv"
+STOP_PATH = r"C:\Users\user\Desktop\chp_report\chp_report\stopwords_tr.txt"
 TEXT_COL = "text_lemma"
 DATE_COL = "date"
 
@@ -109,91 +110,117 @@ def scan_sixarrow(corpus_df, patterns=None, text_col="text", phase_col="phase"):
 
 
 # ============================================================
+# ORTAK YARDIMCILAR (keyness + placebo + kwic)
+# ============================================================
+_KEY_WORD_RX = re.compile(r"\b[a-zçğıöşüâîû_]+\b")   # âîû eklendi: millî, hâlâ, kâr bolunmesin
+_STOP_CACHE = {}
+
+
+def _tr_lower_k(s):
+    """Turkce-duyarli lower. Python .lower() 'İ'yi 'i̇' (noktali iki karakter) yapar."""
+    return str(s).replace("İ", "i").replace("I", "ı").lower()
+
+
+def _ensure_dates(df, date_col=DATE_COL, date_format="%d.%m.%Y"):
+    """Tarih kolonu zaten datetime ise DOKUNMAZ (her cagrida yeniden parse ve
+    uyari yagmuru yok). Degilse once date_format, tutmazsa dayfirst ile otomatik."""
+    if pd.api.types.is_datetime64_any_dtype(df[date_col]):
+        return df
+    df = df.copy()
+    parsed = (pd.to_datetime(df[date_col], format=date_format, errors="coerce")
+              if date_format else None)
+    if parsed is None or parsed.isna().mean() > 0.5:
+        parsed = pd.to_datetime(df[date_col], errors="coerce", dayfirst=True)
+    df[date_col] = parsed
+    return df
+
+
+def _load_stop(path):
+    if path not in _STOP_CACHE:
+        with open(path, encoding="utf-8") as fh:
+            _STOP_CACHE[path] = {w.strip() for w in fh if w.strip()}
+    return _STOP_CACHE[path]
+
+
+# ============================================================
 # DISLOKASYON KEYNESS (Log-Likelihood, signifier-bagimsiz) — Dunning 1993
-# Bir dislokasyon/secim tarihinin ONCE vs SONRA soyleme GIREN (LL+) ve
-# soylemden CIKAN (LL-) kelimeleri. Talep/kimlik "secim oncesi operasyonu,
-# sonrasi dususu" = CIKAN (LL-) taraf. Signifier-kosullu DEGIL.
-# TEK, KENDINE-YETER fonksiyon: kendi korpus + stopword yukler, tum parametreli.
+# Bir olay tarihinin ONCE vs SONRA soyleme GIREN (+) ve soylemden CIKAN (-)
+# kelimeleri. Siralama LOG RATIO ile (etki buyuklugu, Hardie 2014). LL sadece
+# esik. LL p-degeri kelime kumelenmesi yuzunden sisiktir (Lijffijt ve ark. 2016),
+# bu yuzden asil kanit: dagilim filtresi + kelimeye-ozel placebo + yakin okuma.
 # ============================================================
 def dislocation_keyness(event_date, window_months=4,
                         before_months=None, before_weeks=None,
                         after_months=None, after_weeks=None,
                         corpus=None, corpus_path=CORPUS_PATH,
-                        text_col=TEXT_COL, date_col=DATE_COL, date_format=None,
+                        text_col=TEXT_COL, date_col=DATE_COL, date_format="%d.%m.%Y",
                         speaker=None, speaker_col="speaker",
                         min_freq=5, min_docs=5, min_word_len=3, top_n=40,
-                        stop_path="/Users/erenisikavci/Desktop/Thesis/stopwords_tr.txt",
-                        verbose=True):
-    """Bir dislokasyon/secim tarihinin ONCE (-window_months) vs SONRA
-    (+window_months) pencerelerinde Dunning (1993) log-likelihood keyness.
-    Signifier-BAGIMSIZ: tum korpusta hangi kelimeler soyleme GIRDI / CIKTI.
+                        ll_crit=15.13, max_doc_share=0.5, exclude_words=None,
+                        placebo=None, p_max=None,
+                        stop_path=STOP_PATH, verbose=True):
+    """Olay oncesi vs sonrasi Dunning LL keyness.
 
-    Parametreler
+    Parametreler (yeni olanlar *)
     ------------
-    event_date    : 'YYYY-MM-DD' ya da Timestamp (dislokasyon/secim tarihi)
-    window_months : olay oncesi/sonrasi pencere yaricapi (ay)
-    corpus        : hazir DataFrame (verilirse corpus_path yok sayilir)
-    corpus_path   : DataFrame verilmezse buradan yuklenir
-    text_col      : lemma/temiz metin kolonu ; date_col: tarih kolonu
-    date_format   : tarih parse formati (None -> otomatik ; ham CSV icin '%d.%m.%Y')
-    speaker       : verilirse sadece bu konusmaci (speaker_col uzerinden)
-    min_freq      : kelime toplam (before+after) en az bu kadar gecsin
-    min_docs      : kelime en az bir donemde bu kadar FARKLI konusmada gecsin
-                    (tek-miting / tek-olay artefaktini eler)
-    min_word_len  : minimum kelime uzunlugu ; top_n: her yonde kac kelime
-    stop_path     : stopword dosyasi
+    event_date     : 'YYYY-MM-DD' ya da Timestamp
+    window_months  : before_/after_ verilmezse simetrik pencere (ay)
+    before_/after_months|weeks : asimetrik pencere
+    corpus         : hazir DataFrame (tarih kolonu datetime ise yeniden parse edilmez)
+    min_freq       : kelime toplam (before+after) en az bu kadar
+    min_docs       : giren icin docs_after, cikan icin docs_before en az bu kadar
+    ll_crit        : * LL esigi (15.13 ~ p<0.0001, ama p'ye guvenme, sadece filtre)
+    max_doc_share  : * kelimenin o penceredeki geçislerinin en fazla bu payi TEK
+                     konusmadan gelebilir. Miting artefaktini (konya, malatya) eler.
+                     None = kapali. Daha sert icin 0.3.
+    exclude_words  : * hic sayilmayacak kelimeler (set). Stopword'e ek.
+    placebo        : * keyness_placebo() ciktisi (kelime x tarih LR matrisi).
+                     Verilirse full'a p_enter / p_leave eklenir: bu kelimenin
+                     rastgele haftalarda bu kadar uc LR alma orani.
+                     Placebo AYNI pencere/filtre ayarlariyla uretilmis olmali.
+    p_max          : * placebo verildiyse entered/left'i p <= p_max ile sinirla.
 
     Doner: (entered, left, full)
-        entered = soyleme GIREN (LL+, en buyuk)
-        left    = soylemden CIKAN (LL-, en kucuk ; talep/kimlik dususu burada)
-        full    = tum skorlanmis kelimeler (word, before, after,
-                  docs_before, docs_after, ll)
+        full kolonlari: word, before, after, docs_before, docs_after,
+                        share_before, share_after, ll, log_ratio (+ p_enter, p_leave)
     """
-    import re
-    from collections import Counter
-    import numpy as np
-    import pandas as pd
+    stop = _load_stop(stop_path) | set(exclude_words or ())
 
-    word_rx = re.compile(r"\b[a-zçğıöşü_]+\b")
-    stop = set(w.strip() for w in open(stop_path, encoding="utf-8") if w.strip())
-
-    # --- korpus + pencereler ---
-    df = corpus.copy() if corpus is not None else pd.read_csv(corpus_path)
-    df[date_col] = (pd.to_datetime(df[date_col], format=date_format, errors="coerce")
-                    if date_format else pd.to_datetime(df[date_col], errors="coerce"))
-    df = df.dropna(subset=[date_col, text_col])
+    # --- korpus + pencereler (tum korpusu kopyalamadan) ---
+    df = corpus if corpus is not None else pd.read_csv(corpus_path)
+    df = _ensure_dates(df, date_col, date_format)
     if speaker:
         df = df[df[speaker_col] == speaker]
     ev = pd.Timestamp(event_date)
-    # asimetrik pencere destegi: before_/after_ verilmezse window_months (simetrik)
+
     def _off(mo, wk):
         return (pd.DateOffset(months=window_months) if (mo is None and wk is None)
                 else pd.DateOffset(months=mo or 0, weeks=wk or 0))
     b0 = ev - _off(before_months, before_weeks)
     a1 = ev + _off(after_months, after_weeks)
-    before = df[(df[date_col] >= b0) & (df[date_col] < ev)]
-    after  = df[(df[date_col] >= ev) & (df[date_col] < a1)]
+    dts = df[date_col]
+    before = df.loc[(dts >= b0) & (dts < ev), text_col].dropna()
+    after = df.loc[(dts >= ev) & (dts < a1), text_col].dropna()
 
-    # --- frekans + document-frequency ---
+    # --- frekans, doc-frekans, tek-konusma maksimumu ---
     def counts(texts):
-        c, dfreq = Counter(), Counter()
+        c, dfreq, mx = Counter(), Counter(), Counter()
         for t in texts:
-            seen = set()
-            for w in word_rx.findall(str(t).lower()):
-                if len(w) >= min_word_len and w not in stop:
-                    c[w] += 1
-                    seen.add(w)
-            for w in seen:
+            local = Counter(w for w in _KEY_WORD_RX.findall(_tr_lower_k(t))
+                            if len(w) >= min_word_len and w not in stop)
+            c.update(local)
+            for w, n in local.items():
                 dfreq[w] += 1
-        return c, dfreq
+                if n > mx[w]:
+                    mx[w] = n
+        return c, dfreq, mx
 
-    cb, dfb = counts(before[text_col])
-    ca, dfa = counts(after[text_col])
+    cb, dfb, mxb = counts(before)
+    ca, dfa, mxa = counts(after)
     Nb, Na = sum(cb.values()), sum(ca.values())
     if Nb == 0 or Na == 0:
         raise ValueError(f"Bos pencere: before={len(before)} sp, after={len(after)} sp.")
 
-    # --- signed Dunning log-likelihood (+ girdi, - cikti) ---
     def ll(a, b):
         e_a, e_b = Na * (a + b) / (Na + Nb), Nb * (a + b) / (Na + Nb)
         val = 0.0
@@ -201,8 +228,7 @@ def dislocation_keyness(event_date, window_months=4,
             val += a * np.log(a / e_a)
         if b > 0:
             val += b * np.log(b / e_b)
-        val *= 2
-        return (1 if (a / Na) > (b / Nb) else -1) * val
+        return (1 if (a / Na) > (b / Nb) else -1) * 2 * val
 
     rows = []
     for w in set(cb) | set(ca):
@@ -212,27 +238,98 @@ def dislocation_keyness(event_date, window_months=4,
         da, db = dfa.get(w, 0), dfb.get(w, 0)
         if max(da, db) < min_docs:
             continue
-        lr = np.log2(((a + 0.5) / Na) / ((b + 0.5) / Nb))   # boyuttan-bagimsiz etki buyuklugu (Hardie 2014)
         rows.append({"word": w, "before": b, "after": a,
                      "docs_before": db, "docs_after": da,
-                     "ll": round(ll(a, b), 1), "log_ratio": round(lr, 2)})
-    full = pd.DataFrame(rows).sort_values("ll", ascending=False).reset_index(drop=True)
-    entered = full[full["docs_after"] >= min_docs].nlargest(top_n, "ll").reset_index(drop=True)
-    left    = full[full["docs_before"] >= min_docs].nsmallest(top_n, "ll").reset_index(drop=True)
+                     "share_before": round(mxb[w] / b, 2) if b else 0.0,
+                     "share_after": round(mxa[w] / a, 2) if a else 0.0,
+                     "ll": round(ll(a, b), 1),
+                     "log_ratio": round(np.log2(((a + 0.5) / Na) / ((b + 0.5) / Nb)), 2)})
+    cols = ["word", "before", "after", "docs_before", "docs_after",
+            "share_before", "share_after", "ll", "log_ratio"]
+    full = pd.DataFrame(rows, columns=cols).sort_values("ll", ascending=False).reset_index(drop=True)
+
+    # --- kelimeye-ozel placebo p ---
+    if placebo is not None and len(full):
+        P = placebo.reindex(full["word"]).fillna(0.0).to_numpy()
+        lr = full["log_ratio"].to_numpy()[:, None]
+        full["p_enter"] = (P >= lr).mean(axis=1).round(3)
+        full["p_leave"] = (P <= lr).mean(axis=1).round(3)
+
+    # --- secim ---
+    sig = full[full["ll"].abs() >= ll_crit]
+    ent = (sig["ll"] > 0) & (sig["docs_after"] >= min_docs)
+    lef = (sig["ll"] < 0) & (sig["docs_before"] >= min_docs)
+    if max_doc_share is not None:
+        ent &= sig["share_after"] <= max_doc_share
+        lef &= sig["share_before"] <= max_doc_share
+    if placebo is not None and p_max is not None:
+        ent &= sig["p_enter"] <= p_max
+        lef &= sig["p_leave"] <= p_max
+    entered = sig[ent].nlargest(top_n, "log_ratio").reset_index(drop=True)
+    left = sig[lef].nsmallest(top_n, "log_ratio").reset_index(drop=True)
 
     if verbose:
         print(f"[{ev.date()}] before {b0.date()}→{ev.date()} ({len(before)} sp/{Nb} tok)"
               f" | after {ev.date()}→{a1.date()} ({len(after)} sp/{Na} tok)")
-        for title, sub in [
-            ("DİSLOKASYON SONRASI SÖYLEME GİREN kelimeler (keyness+)", entered),
-            ("DİSLOKASYON ile SÖYLEMDEN ÇIKAN kelimeler (keyness-)", left),
+        for title, sub, pcol, scol in [
+            ("SÖYLEME GİREN (keyness+)", entered, "p_enter", "share_after"),
+            ("SÖYLEMDEN ÇIKAN (keyness-)", left, "p_leave", "share_before"),
         ]:
             print(f"\n{'=' * 70}\n{title}\n{'=' * 70}")
             for _, r in sub.iterrows():
+                ptxt = f"  p={r[pcol]:.3f}" if pcol in sub.columns else ""
                 print(f"  {r['word']:20} LL={r['ll']:7.1f}  LR={r['log_ratio']:+5.1f}  "
                       f"(freq {int(r['before'])}→{int(r['after'])}, "
-                      f"docs {int(r['docs_before'])}→{int(r['docs_after'])})")
+                      f"docs {int(r['docs_before'])}→{int(r['docs_after'])}, "
+                      f"tek-konuşma payı {r[scol]:.2f}){ptxt}")
     return entered, left, full
+
+
+# ============================================================
+# KEYNESS PLACEBO — kelimeye-ozel null dagilim
+# Rastgele tarihlerde AYNI ayarlarla keyness, kelime x tarih LR matrisi.
+# dislocation_keyness(..., placebo=P) ile her kelimeye kendi ampirik p'si.
+# ============================================================
+def keyness_placebo(n=100, start="2015-09-01", end="2026-03-01",
+                    exclude=None, buffer_weeks=8, seed=42,
+                    corpus=None, corpus_path=CORPUS_PATH, verbose=True, **kw):
+    """Rastgele n tarih icin dislocation_keyness -> LR matrisi (kelime x tarih).
+
+    kw       : dislocation_keyness'e giden pencere/filtre ayarlari
+               (before_weeks=6, after_weeks=6, min_freq, min_docs, speaker ...).
+               Olay testinde de BIREBIR ayni kw kullan.
+    exclude  : {etiket: tarih} ya da tarih listesi. Bu tarihlerin
+               +-buffer_weeks yakinindaki rastgele tarihler atilir, gercek
+               olaylar null'u kirletmesin. buffer_weeks >= pencere olmali.
+    start/end: pencereler korpus disina tasmasin diye kenarlardan pay birak.
+    Doner    : DataFrame (index=kelime, kolon=tarih, deger=log_ratio, NaN=filtreyi gecmedi)
+    """
+    df = corpus if corpus is not None else pd.read_csv(corpus_path)
+    df = _ensure_dates(df, kw.get("date_col", DATE_COL), kw.get("date_format", "%d.%m.%Y"))
+    pool = pd.date_range(start, end, freq="D")
+    if exclude is not None:
+        ex = pd.to_datetime(list(exclude.values()) if isinstance(exclude, dict) else list(exclude))
+        buf = pd.Timedelta(weeks=buffer_weeks)
+        keep = np.ones(len(pool), dtype=bool)
+        for e in ex:
+            keep &= ~((pool >= e - buf) & (pool <= e + buf))
+        pool = pool[keep]
+    rng = np.random.default_rng(seed)
+    dates = sorted(rng.choice(pool, size=min(n, len(pool)), replace=False))
+
+    cols = {}
+    for d in dates:
+        d = pd.Timestamp(d)
+        try:
+            _, _, full = dislocation_keyness(d, corpus=df, verbose=False, **kw)
+        except ValueError:
+            continue
+        if len(full):
+            cols[d.date()] = full.set_index("word")["log_ratio"]
+    P = pd.DataFrame(cols)
+    if verbose:
+        print(f"placebo: {P.shape[1]} tarih, {P.shape[0]} kelime")
+    return P
 
 
 # ============================================================
@@ -344,63 +441,73 @@ def ego_keyness(ego, event_date=None, window_months=4, window=12,
 
 # ============================================================
 # KWIC — Keyword in Context (HAM metin, text_raw)
-# Bir tarih araliginda bir kelimenin (kok/prefix) gectigi yerleri +/- window
-# kelimelik baglamla, hizali konkordans satirlari olarak gosterir. Keyness
-# bulgularini yakin-okuma ile desteklemek icin.
+# Keyness bulgularini yakin-okuma ile desteklemek icin.
 # ============================================================
 def kwic(word, start, end, window=8, corpus=None, corpus_path=CORPUS_PATH,
-         text_col="text_raw", date_col=DATE_COL, date_format=None,
-         speaker=None, speaker_col="speaker", max_hits=50, verbose=True):
-    """Keyword-in-context konkordans (HAM metin).
-    word    : kok/prefix (re.match ile, Turkce-lower token'a uygulanir)
-    start,end: 'YYYY-MM-DD' tarih araligi [start, end)
-    window  : keyword'un HER yaninda kac kelime baglam
-    text_col: varsayilan 'text_raw' (lemma DEGIL)
-    max_hits: en fazla kac satir (sik kelimelerde tasmayi onler; None=hepsi)
-    Doner: DataFrame(date, venue, left, keyword, right)."""
-    import re
-    import pandas as pd
+         text_col="text_raw", date_col=DATE_COL, date_format="%d.%m.%Y",
+         speaker=None, speaker_col="speaker", max_hits=50,
+         sample=False, one_per_speech=False, seed=42,
+         extra_cols=("venue", "title", "url"), verbose=True):
+    """Keyword-in-context konkordans.
 
-    def tr_lower(s):
-        return (s.replace("İ", "i").replace("I", "ı").replace("Ş", "ş")
-                 .replace("Ç", "ç").replace("Ö", "ö").replace("Ü", "ü")
-                 .replace("Ğ", "ğ").lower())
-
-    df = corpus.copy() if corpus is not None else pd.read_csv(corpus_path)
-    df[date_col] = (pd.to_datetime(df[date_col], format=date_format, errors="coerce")
-                    if date_format else pd.to_datetime(df[date_col], errors="coerce"))
-    df = df.dropna(subset=[date_col, text_col])
+    word           : kok/prefix regex (Turkce-lower token'a re.match). Cok kelimeli
+                     ifade icin 'asgari_ücret' ya da 'asgari ücret'.
+                     DIKKAT: keyness lemma verir, ham metinde prefix fazla yakalar
+                     ('gez' -> 'gezi', 'kat' -> 'katil'). Kisa lemmalarda ya
+                     text_col='text_lemma' ve 'gez$' (tam esleme) kullan,
+                     ya da ham metinde sonek sinirli regex ver.
+    start, end     : [start, end) tarih araligi
+    max_hits       : en fazla satir. None = hepsi
+    sample         : * True ise ilk N degil, tum eslesmelerden rastgele N
+                     (ilk N hep pencerenin ilk konusmalarindan gelir, okuma yanli olur)
+    one_per_speech : * her konusmadan tek satir. Bir mitingin tum okumayi
+                     domine etmesini engeller.
+    extra_cols     : * korpusta varsa satira eklenecek kolonlar (alintilamak icin)
+    Doner: DataFrame(date, [extra_cols], left, keyword, right)
+    """
+    df = corpus if corpus is not None else pd.read_csv(corpus_path)
+    df = _ensure_dates(df, date_col, date_format)
     if speaker:
         df = df[df[speaker_col] == speaker]
     df = df[(df[date_col] >= pd.Timestamp(start)) & (df[date_col] < pd.Timestamp(end))]
-    df = df.sort_values(date_col)
+    df = df.dropna(subset=[text_col]).sort_values(date_col)
+    extras = [c for c in extra_cols if c in df.columns]
 
-    # phrase destegi: 'kul_hakkı' / 'asgari ücret' -> ardisik token'lar (her biri prefix)
-    subs = [s for s in re.split(r"[_\s]+", tr_lower(word).strip()) if s]
+    subs = [s for s in re.split(r"[_\s]+", _tr_lower_k(word).strip()) if s]
     sub_rx = [re.compile(s) for s in subs]
     k = len(sub_rx)
     tok_rx = re.compile(r"\w+", re.UNICODE)
+    early_stop = max_hits and not sample and not one_per_speech
+
     rows = []
-    for _, r in df.iterrows():
+    for idx, r in df.iterrows():
         toks = tok_rx.findall(str(r[text_col]))
-        low = [tr_lower(t) for t in toks]
+        low = [_tr_lower_k(t) for t in toks]
         for i in range(len(low) - k + 1):
             if all(sub_rx[j].match(low[i + j]) for j in range(k)):
-                rows.append({"date": r[date_col].date(),
-                             "venue": r.get("venue", ""),
-                             "left": " ".join(toks[max(0, i - window):i]),
-                             "keyword": " ".join(toks[i:i + k]),
-                             "right": " ".join(toks[i + k:i + k + window])})
-                if max_hits and len(rows) >= max_hits:
+                row = {"_doc": idx, "date": r[date_col].date()}
+                row.update({c: r[c] for c in extras})
+                row.update({"left": " ".join(toks[max(0, i - window):i]),
+                            "keyword": " ".join(toks[i:i + k]),
+                            "right": " ".join(toks[i + k:i + k + window])})
+                rows.append(row)
+                if one_per_speech:
                     break
-        if max_hits and len(rows) >= max_hits:
+        if early_stop and len(rows) >= max_hits:
             break
-    out = pd.DataFrame(rows, columns=["date", "venue", "left", "keyword", "right"])
+
+    out = pd.DataFrame(rows, columns=["_doc", "date", *extras, "left", "keyword", "right"])
+    n_total, n_docs = len(out), out["_doc"].nunique()
+    if early_stop:
+        out = out.head(max_hits)
+    elif max_hits and len(out) > max_hits:
+        out = out.sample(max_hits, random_state=seed) if sample else out.head(max_hits)
+    out = out.sort_values("date").drop(columns="_doc").reset_index(drop=True)
 
     if verbose and len(out):
         lw = window * 7
-        print(f"KWIC '{word}'  {start} → {end}  ({len(out)} hit"
-              + (f", ilk {max_hits}" if max_hits and len(out) == max_hits else "") + ")")
+        print(f"KWIC '{word}'  {start} → {end}  ({len(out)} satır gösteriliyor, "
+              f"{n_total} eşleşme / {n_docs} konuşma)")
         for _, r in out.iterrows():
             print(f"  {str(r['date'])}  {r['left'][-lw:]:>{lw}}  "
                   f"[ {r['keyword']} ]  {r['right'][:lw]}")
@@ -456,14 +563,14 @@ REGISTER_RECOVERY_FRAC = 0.90    # "recovered" = back to this share of baseline
 REGISTER_DOMINANCE_MAX = 0.30    # pool unreportable if one term exceeds this
 
 TERM_GROUPS = {
-    "economic_demands": [
-        r"\baltın[^\W_]*", r"\bbütçe[^\W_]*", r"\bdolar[^\W_]*", r"\bdöviz[^\W_]*",
-        r"\bekmek[^\W_]*", r"\bfiyat[^\W_]*", r"\bgeçim[^\W_]*", r"\bişsiz[^\W_]*",
-        r"\bkonut[^\W_]*", r"\bkuruş[^\W_]*", r"\blira[^\W_]*", r"\bmaaş[^\W_]*",
-        r"\bmaden[^\W_]*", r"\bpara(?!f)[^\W_]*", r"\bprim[^\W_]*", r"\bvergi[^\W_]*",
-        r"\bzam(?!an)[^\W_]*",
-        r"\bücret(?!siz)[^\W_]*",   # covers "asgari ücret"; `asgari` omitted to avoid double counting
+    "livelihood": [   # hipotezin asıl ölçüsü
+        r"\bmaaş[^\W_]*", r"\bücret(?!siz|li)[^\W_]*", r"\bzam(?!an)[^\W_]*",
+        r"\bgeçim[^\W_]*", r"\bişsiz[^\W_]*", r"\bekmek[^\W_]*",
+        r"\bfiyat[^\W_]*", r"\bkonut[^\W_]*", r"\bprim[^\W_]*",
+        r"\benflasyon[^\W_]*", r"\bkira(?!z)[^\W_]*", r"\bfatura[^\W_]*",
+        r"\bpahalı[^\W_]*",
     ],
+
     "labour_register": [
         r"\bemekli[^\W_]*", r"\bemekçi[^\W_]*", r"\bişçi[^\W_]*", r"\bmemur[^\W_]*",
         r"\bgrev[^\W_]*", r"\bsendika[^\W_]*", r"\btaşeron[^\W_]*", 
@@ -573,15 +680,25 @@ TERM_GROUPS = {
 }
 
 DISLOCATIONS = {
+    "Barış akademisyenleri": "2016-01-11",
+    "Dokunulmazlıklar":      "2016-05-20",
     "Coup attempt 2016":     "2016-07-15",
+    "Demirtaş ve Yüksekdağ": "2016-11-04",
     "Referendum 2017":       "2017-04-16",
     "General election 2018": "2018-06-24",   # crowding-out control: economic event
     "Local election 2019":   "2019-03-31",
+    "Doğu kayyumlar":        "2019-08-19",
+    "BOUN":                  "2021-01-01",
+    "İstanbul Sözleşmesi":   "2021-03-20",
+    "İmamoğlu hapis yasak":  "2022-12-14",
     "General election 2023": "2023-05-14",
+    "Atalay mv":             "2024-01-30",
     "Local election 2024":   "2024-03-31",
-    "Bahçeli's call 2024":   "2024-10-22",
+    "Hakkari kayyum":        "2024-06-03",
+    "Esenyurt kayyum":       "2024-10-30",
     "İmamoğlu arrest 2025":  "2025-03-19",
     "Istanbul trustee 2025":     "2025-09-02",
+    "İBB iddianame":            "2025-11-11",
 }
 
 _REG_TOK = re.compile(r"[a-zçğıöşü]+")

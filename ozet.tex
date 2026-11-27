@@ -6,46 +6,109 @@
 \newcommand{\reporttitle}{CHP Hesaplamalı Söylem Analizi}
 \newcommand{\reportdoctype}{Yönetici Özeti}
 \newcommand{\reportsubtitle}{Genel Başkan Konuşmaları, 2015 -- 2026}
-\newcommand{\reportshorttitle}{CHP Söylem Analizi}
+\newcommand{\reportshorttitle}{CHP Söylem Analizi Yönetici Özeti}
 \newcommand{\reportauthor}{Eren Işık Avcı}
 \newcommand{\reportdate}{22 Kasım 2026}
 
+\newcommand{\sekil}[1]{Şekil~\ref{#1}}
+\newcommand{\tablo}[1]{Tablo~\ref{#1}}
+
 \begin{document}
+\fontsize{11.5}{14}\selectfont
 \thispagestyle{empty}
 
-{\raggedright\hyphenpenalty=10000
-{\color{muted}\small \reportdate\par}
-\vspace{0.4em}
-{\fontsize{22}{26}\selectfont\bfseries \reporttitle\par}
-\vspace{0.2em}
-{\Large \reportdoctype\par}
-\vspace{0.3em}
-{\color{muted} \reportsubtitle\par}
-\vspace{0.8em}
-{\normalsize\bfseries \reportauthor}\par
-{\small\color{muted}
-\vspace{-0.2em}
-\href{mailto:avcierensk@gmail.com}{avcierensk@gmail.com}\par \vspace{-0.3em}
-Uygulamalı Sosyal Veri Bilimi Yüksek Lisansı (MSc) \\ London School of Economics and Political Science (LSE)\\}
-{\color{ink}\rule{\linewidth}{0.8pt}}
+{\centering\hyphenpenalty=10000
+{\fontsize{20}{24}\selectfont\bfseries \reporttitle\par}
+\vspace{3pt}
+{\large \reportdoctype\ {\color{muted}· \reportsubtitle}\par}
+\vspace{5pt}
+{\small\bfseries \reportauthor}%
+{\small\color{muted}\ · \href{mailto:avcierensk@gmail.com}{avcierensk@gmail.com}\ · \reportdate\par}
 }
 
-\vspace{1em}
+\vspace{-5pt}
+{\color{ink}\rule{\linewidth}{0.6pt}}
+\vspace{4pt}
 
-Cumhuriyet Halk Partisi söyleminin 8 Kasım 2023'ten sonraki dönemde daha da politikleştiği bilinen bir gerçek -
-ki bu partinin yerel seçimlerde elde ettiği başarının bir kısmını açıklıyor olabilir. Kemal Kılıçdaroğlu'nun gizli öznelerle
-ve ikinci tekil şahıslarla bahsettiği ve yolsuzluk-çete ile beraber andığı rejim; Özgür Özel döneminde aileden kadına, işçiden emekliye
-birden fazla kimlik inşasının bileşeni haline geldi. "Etnik inancı ne olursa olsun." gibi muğlak tanımlamalar yerini "demokratlık" çatısı altında
-"otokrata" karşı birleşen, adı anılan etnik ve dini kimliklere bıraktı. Eski dönemin kurumsal çözümler öneren ve liberal-demokratik
-değerleri\footnote{İfade özgürlüğü, yargı bağımsızlığı, kuvvetler ayrılığı...} didaktik bir biçimde öğütleyen söylemi, 
+% metin buradan başlar
 
-İki dönem arasındaki benzerlikler farklılıklardan daha çarpıcı. Gün be gün otoriterleşen rejimin attığı her adımda CHP önce ekonomik problemlerden 
-vazgeçerek reaktif bir tutumla aktör temelli bir anlatı tercih ediyor. 
+\vspace{-2em}
+\enlargethispage{2\baselineskip}
+Cumhuriyet Halk Partisi'nin söyleminde geçim talepleri otoriter baskılara karşı dayanıklı.
+İncelenen 13 baskı olayından yalnızca ikisinde, darbe girişiminden ve İmamoğlu'nun
+gözaltısından sonra, geçim talepleri belirgin biçimde geriledi. Kılıçdaroğlu döneminde ekonomik
+söylem, gündemi kendisi kurmaktan çok pandemi, kur krizi (2021) ve enflasyon sıçraması gibi dışsal
+şokları izledi~(\sekil{fig:gecim-talep}). Takvim etkisini inceleyen analiz ise daha çarpıcı bir
+bulgu ortaya koyuyor: Kılıçdaroğlu döneminde asgari ücretin ve memur ile emekli zammının
+belirlendiği aylarda geçim söyleminde hiçbir artış yok. Özel döneminde aynı aylarda geçim
+söylemi neredeyse iki katına, maaş, ücret ve zam vurgusu ise yaklaşık iki buçuk katına
+çıkıyor ~(\sekil{fig:gecim-talep})\footnote{Model ve kontroller tam raporda paylaşılmıştır. Bulgu konuşma uzunluğu,
+ölçüm yöntemi ve en uç ayların çıkarılması gibi kontrollerde istatistiksel olarak anlamlı
+kalıyor.}.
+
+Kılıçdaroğlu iki dönemde Erdoğan'ın adını anmaktan belirgin biçimde kaçındı: darbe
+girişiminden Adalet Yürüyüşü'ne kadar geçen 11 ay ve 2023 seçimine giden süreçte Haziran 2022
+ile Mart 2023 arasındaki 9 ay~(\sekil{fig:kk-adlandir}). Bu iki aralıkta Erdoğan'ın adının yerini
+çoğunlukla ``saray'' aldı. 2019 yerel seçimlerinde ise Erdoğan'ın adı geri çekilirken AKP'nin
+adı öne çıktı. 
+
+Kılıçdaroğlu'nun çoğunlukla gizli özneler ve ikinci tekil şahısla, yolsuzluk ve
+çeteyle birlikte andığı Erdoğan ve rejimi, Özel döneminde aileden kadına, işçiden emekliye birden fazla kimlik
+inşasının bileşeni haline geldi. Bu dönemde partinin kadınlara yönelik söylemi Erdoğan, AKP, Aile
+ve Sosyal Hizmetler Bakanlığı ve kadın AKP'li seçmenler gibi aktörleri kapsayarak daha politik
+bir biçim kazandı~(\sekil{fig:heatmap-kadin}). ``Etnik inancı ne olursa olsun.'' gibi muğlak tanımlamalar yerini ``demokratlık'' çatısı altında
+``otokrata'' karşı birleşen etnik ve dini kimliklere bıraktı. Eski dönemin kurumsal çözümler öneren ve liberal-demokratik
+değerleri\footnote{Örneğin: İfade özgürlüğü, yargı bağımsızlığı, kuvvetler ayrılığı, basın ve medya.} didaktik bir biçimde öğütleyen söylemi, 
+yerel yönetimlerin farklı kimlik ve sınıf gruplarına katkısını merkeze alan daha dinamik bir söylemle ikame edildi.
+
+Yüksek lisans tezimde doğal dil işleme ve nicel metin analizi
+yöntemleriyle genel başkan konuşmalarında ekonomik taleplerin nasıl davrandığını; millet, demokrasi, halk ve hak kelimelerinin anlamının nasıl değiştiğini inceledim. 
+Sonuçları Post-Yapısalcı Söylem Teorisini algoritmik bir biçimde işlemselleştirerek yorumlayan çalışmam, LSE\footnote{London School of Economics and Political Science} Metodoloji Departmanında yılın en iyi tezi ödülünü kazandı. 
+Ayrıca tez önerim Uluslararası Siyaset
+Bilimi Derneği’nin (IPSA) Wrocław’da düzenlediği bölgesel konferansta bildiri olarak
+kabul edildi.
+
+Metin verisi siyasi karar alma ve ajanda belirlemede stratejik içgörü sağlayabilir. CHP'yi olduğu kadar diğer partileri de benzer yöntemlerle izleyebilir,
+olaylardan sonra söylemin evrildiği noktayı raporlayabilirim. Tarihsel olarak hangi konunun hangi parti tarafından sahiplenildiğine yönelik bir analiz CHP'nin
+boş bıraktığı alanları gün yüzüne çıkartabilir. Bu verinin anket verileriyle birleştirilmesi, parti mesajının gündemi mi belirlediğini yoksa gündemi mi takip ettiğini gösterebilir. 
+Uygun veri sağlandığında mesajlar ile kamuoyu eğilimleri arasındaki ilişki de incelenebilir.
+
+\newpage
+
+\section*{Önizleme Ekleri}
+
+\vspace{-2em}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[height=0.42\textheight]{gecim_talepleri.pdf}
+    \caption{Maaş, ücret, zam, fiyat, enflasyon ve kira gibi geçim kelimelerinin 10.000 kelimedeki sıklığının
+    aylık ortalamasıdır. Noktalar asgari ücret ve memur ile emekli zammının belirlendiği Aralık, Ocak ve Temmuz aylarını gösterir.
+    Altındaki panelde takvim, kampanya ve lidere göre beklenen düzeyden ortalama sapmalar yer almaktadır.}
+    \label{fig:gecim-talep}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\linewidth]{kk_adlandirma.pdf}
+    \caption{Kılıçdaroğlu'nun Erdoğan ve AKP'yi adıyla andığı anların frekans grafiği. 10.000 kelimedeki sıklık olarak ölçülmüş ve üç aylık
+    hareketin ortalamasıyla çizilmiştir. Sarı alanlar seçim kampanyalarını gösterir.}
+    \label{fig:kk-adlandir}
+\end{figure}
 
 
-da CHP söylemi 15 Temmuz darbe girişimi,
-2017 Anayasa Referandumu, 2019 Yerel Seçimleri ve sonrasındaki olaylar ve 2025 Mart ayında İmamoğlu'nun tutuklanmasından sonra söylemine 
+\newpage
 
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1.1\linewidth]{kadın_phase_heatmap.pdf}
+    \caption[Phase heatmap: \emph{kadın}]{Kadın kelimesi etrafındaki bağlam kümelerinin
+    faz oranı. Oran her fazdaki bir kümenin payının tüm korpustaki payına oranıdır. 
+    1.0 değeri orantılı varlığı, 1.0 üzeri veya altı değerler göreli yoğunluk veya kıtlığı gösterir.
+    Renk koyulaştıkça ilgili kümenin o fazdaki yoğunluğu artar. $KK_{Erken} = 13.01.2015-01.04.2019$; 
+    $KK_{Gec} = 02.04.2019-09.11.2023$; $Ozel = 06.11.2023-31.03.2026$. Son geçişteki çakışma ayıklandı.} 
+    \label{fig:heatmap-kadin}
+\end{figure}
 
 
 \end{document}
